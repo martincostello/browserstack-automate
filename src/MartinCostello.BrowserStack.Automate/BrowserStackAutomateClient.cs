@@ -196,12 +196,7 @@ public class BrowserStackAutomateClient : IDisposable
             throw new ArgumentException("No build Ids specified.", nameof(buildIds));
         }
 
-        string relativeUri = "builds";
-
-        foreach (string sessionId in buildIds)
-        {
-            relativeUri = QueryHelpers.AddQueryString(relativeUri, "buildId", sessionId);
-        }
+        string relativeUri = AppendQuery("builds", "buildId", buildIds);
 
         await DeleteAsync(relativeUri, cancellationToken).ConfigureAwait(false);
     }
@@ -274,12 +269,7 @@ public class BrowserStackAutomateClient : IDisposable
             throw new ArgumentException("No session Ids specified.", nameof(sessionIds));
         }
 
-        string relativeUri = "session";
-
-        foreach (string sessionId in sessionIds)
-        {
-            relativeUri = QueryHelpers.AddQueryString(relativeUri, "sessionId", sessionId);
-        }
+        string relativeUri = AppendQuery("session", "sessionId", sessionIds);
 
         await DeleteAsync(relativeUri, cancellationToken).ConfigureAwait(false);
     }
@@ -327,9 +317,9 @@ public class BrowserStackAutomateClient : IDisposable
         var builds = await GetJsonAsync(
             relativeUri,
             AppJsonSerializerContext.Default.ListAutomationBuild,
-            cancellationToken).ConfigureAwait(false) ?? [];
+            cancellationToken).ConfigureAwait(false);
 
-        return [.. builds.Select((p) => p.Build)];
+        return builds is null ? [] : builds.ConvertAll((p) => p.Build);
     }
 
     /// <summary>
@@ -551,9 +541,9 @@ public class BrowserStackAutomateClient : IDisposable
         var sessions = await GetJsonAsync(
             relativeUri,
             AppJsonSerializerContext.Default.ListAutomationSession,
-            cancellationToken).ConfigureAwait(false) ?? [];
+            cancellationToken).ConfigureAwait(false);
 
-        return [.. sessions.Select((p) => p.Session)];
+        return sessions is null ? [] : sessions.ConvertAll((p) => p.Session);
     }
 
     /// <summary>
@@ -766,26 +756,36 @@ public class BrowserStackAutomateClient : IDisposable
         string? status,
         int? projectId = null)
     {
-        var parameters = new Dictionary<string, string?>(3);
-
-        if (limit.HasValue)
+        if (limit < 1)
         {
-            if (limit < 1)
-            {
-                throw new ArgumentOutOfRangeException(nameof(limit), limit.Value, "The limit value cannot be less than one.");
-            }
-
-            parameters["limit"] = limit.Value.ToString(CultureInfo.InvariantCulture);
+            throw new ArgumentOutOfRangeException(nameof(limit), limit.Value, "The limit value cannot be less than one.");
         }
 
-        if (offset.HasValue)
+        if (offset < 0)
         {
-            if (offset < 0)
-            {
-                throw new ArgumentOutOfRangeException(nameof(offset), offset.Value, "The offset value cannot be less than zero.");
-            }
+            throw new ArgumentOutOfRangeException(nameof(offset), offset.Value, "The offset value cannot be less than zero.");
+        }
 
-            parameters["offset"] = offset.Value.ToString(CultureInfo.InvariantCulture);
+        if (projectId < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(projectId), projectId.Value, "The projectId value cannot be less than one.");
+        }
+
+        if (limit is null && offset is null && status is null && projectId is null)
+        {
+            return relativeUri;
+        }
+
+        var parameters = new Dictionary<string, string?>(4);
+
+        if (limit is { } limitValue)
+        {
+            parameters["limit"] = limitValue.ToString(CultureInfo.InvariantCulture);
+        }
+
+        if (offset is { } offsetValue)
+        {
+            parameters["offset"] = offsetValue.ToString(CultureInfo.InvariantCulture);
         }
 
         if (status is { })
@@ -793,22 +793,39 @@ public class BrowserStackAutomateClient : IDisposable
             parameters["status"] = status;
         }
 
-        if (projectId.HasValue)
+        if (projectId is { } projectIdValue)
         {
-            if (projectId < 1)
-            {
-                throw new ArgumentOutOfRangeException(nameof(projectId), projectId.Value, "The projectId value cannot be less than one.");
-            }
-
-            parameters["projectId"] = projectId.Value.ToString(CultureInfo.InvariantCulture);
+            parameters["projectId"] = projectIdValue.ToString(CultureInfo.InvariantCulture);
         }
 
-        if (parameters.Count > 0)
+        return QueryHelpers.AddQueryString(relativeUri, parameters);
+    }
+
+    /// <summary>
+    /// Appends a query string parameter with the specified name for each of the specified values.
+    /// </summary>
+    /// <param name="relativeUri">The relative URI to append the query to.</param>
+    /// <param name="name">The name of the query string parameter.</param>
+    /// <param name="values">The values of the query string parameter.</param>
+    /// <returns>
+    /// The relative URI with the query string appended.
+    /// </returns>
+    private static string AppendQuery(string relativeUri, string name, ICollection<string> values)
+    {
+        var builder = new StringBuilder(relativeUri, relativeUri.Length + (values.Count * (name.Length + 42)));
+        char separator = '?';
+
+        foreach (string value in values)
         {
-            relativeUri = QueryHelpers.AddQueryString(relativeUri, parameters);
+            builder.Append(separator)
+                   .Append(name)
+                   .Append('=')
+                   .Append(Escape(value));
+
+            separator = '&';
         }
 
-        return relativeUri;
+        return builder.ToString();
     }
 
     /// <summary>
@@ -852,7 +869,7 @@ public class BrowserStackAutomateClient : IDisposable
                 using var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
 #endif
 
-                var error = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
+                using var error = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
 
                 BrowserStackAutomateError? errorDetail = null;
 
@@ -918,6 +935,7 @@ public class BrowserStackAutomateClient : IDisposable
 
         using var response = await _client.GetAsync(
             $"builds/{Escape(buildId)}/sessions/{Escape(sessionId)}/{Escape(logType)}",
+            HttpCompletionOption.ResponseHeadersRead,
             cancellationToken).ConfigureAwait(false);
 
         if (response.StatusCode is HttpStatusCode.NotFound)
@@ -931,7 +949,20 @@ public class BrowserStackAutomateClient : IDisposable
 #if NET
         return await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
 #else
-        return await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+        // The response body cannot be read with a cancellation token for .NET Standard,
+        // so dispose of the response to abort reading the body if cancellation is requested.
+        cancellationToken.ThrowIfCancellationRequested();
+
+        using var registration = cancellationToken.Register(static (state) => ((IDisposable)state).Dispose(), response);
+
+        try
+        {
+            return await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException && cancellationToken.IsCancellationRequested)
+        {
+            throw new OperationCanceledException("The operation was canceled.", ex, cancellationToken);
+        }
 #endif
     }
 
@@ -961,7 +992,7 @@ public class BrowserStackAutomateClient : IDisposable
     /// </returns>
     private async Task<T?> GetJsonAsync<T>(string relativeUri, JsonTypeInfo<T> jsonTypeInfo, CancellationToken cancellationToken)
     {
-        using var response = await _client.GetAsync(relativeUri, cancellationToken).ConfigureAwait(false);
+        using var response = await _client.GetAsync(relativeUri, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
 
         await EnsureSuccessAsync(response, cancellationToken).ConfigureAwait(false);
 
