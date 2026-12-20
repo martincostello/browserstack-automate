@@ -933,17 +933,9 @@ public class BrowserStackAutomateClient : IDisposable
             throw new ArgumentException("No session Id specified.", nameof(sessionId));
         }
 
-#if NET
-        const HttpCompletionOption CompletionOption = HttpCompletionOption.ResponseHeadersRead;
-#else
-        // The response body cannot be read with a cancellation token for .NET Standard, so buffer
-        // the response as part of the request so that cancellation is observed while it is read.
-        const HttpCompletionOption CompletionOption = HttpCompletionOption.ResponseContentRead;
-#endif
-
         using var response = await _client.GetAsync(
             $"builds/{Escape(buildId)}/sessions/{Escape(sessionId)}/{Escape(logType)}",
-            CompletionOption,
+            HttpCompletionOption.ResponseHeadersRead,
             cancellationToken).ConfigureAwait(false);
 
         if (response.StatusCode is HttpStatusCode.NotFound)
@@ -957,7 +949,20 @@ public class BrowserStackAutomateClient : IDisposable
 #if NET
         return await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
 #else
-        return await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+        // The response body cannot be read with a cancellation token for .NET Standard,
+        // so dispose of the response to abort reading the body if cancellation is requested.
+        cancellationToken.ThrowIfCancellationRequested();
+
+        using var registration = cancellationToken.Register(static (state) => ((IDisposable)state).Dispose(), response);
+
+        try
+        {
+            return await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException && cancellationToken.IsCancellationRequested)
+        {
+            throw new OperationCanceledException("The operation was canceled.", ex, cancellationToken);
+        }
 #endif
     }
 
