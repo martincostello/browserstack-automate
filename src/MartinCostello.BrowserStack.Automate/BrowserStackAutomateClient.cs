@@ -935,6 +935,7 @@ public class BrowserStackAutomateClient : IDisposable
 
         using var response = await _client.GetAsync(
             $"builds/{Escape(buildId)}/sessions/{Escape(sessionId)}/{Escape(logType)}",
+            HttpCompletionOption.ResponseHeadersRead,
             cancellationToken).ConfigureAwait(false);
 
         if (response.StatusCode is HttpStatusCode.NotFound)

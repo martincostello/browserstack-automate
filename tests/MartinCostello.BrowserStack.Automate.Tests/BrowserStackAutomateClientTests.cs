@@ -529,6 +529,24 @@ public class BrowserStackAutomateClientTests(ITestOutputHelper outputHelper)
     }
 
     [Fact]
+    public static async Task GetSessionLogsAsync_Does_Not_Read_NotFound_Response_Body()
+    {
+        // Arrange
+        using var httpClient = new HttpClient(new StubHttpMessageHandler(
+            new HttpResponseMessage(HttpStatusCode.NotFound)
+            {
+                Content = new UnreadableHttpContent(),
+            }));
+        using var target = new BrowserStackAutomateClient("x", "x", httpClient);
+
+        // Act
+        string actual = await target.GetSessionLogsAsync("build", "session", TestContext.Current.CancellationToken);
+
+        // Assert
+        actual.ShouldBeEmpty();
+    }
+
+    [Fact]
     public static async Task GetSessionAppiumLogsAsync_Throws_If_BuildId_Is_Null()
     {
         // Arrange
@@ -955,5 +973,23 @@ public class BrowserStackAutomateClientTests(ITestOutputHelper outputHelper)
         }
 
         return input;
+    }
+
+    private sealed class StubHttpMessageHandler(HttpResponseMessage response) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(response);
+    }
+
+    private sealed class UnreadableHttpContent : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+            => throw new InvalidOperationException("The response body should not be read.");
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return true;
+        }
     }
 }
