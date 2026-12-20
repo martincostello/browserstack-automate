@@ -933,9 +933,17 @@ public class BrowserStackAutomateClient : IDisposable
             throw new ArgumentException("No session Id specified.", nameof(sessionId));
         }
 
+#if NET
+        const HttpCompletionOption CompletionOption = HttpCompletionOption.ResponseHeadersRead;
+#else
+        // The response body cannot be read with a cancellation token for .NET Standard, so buffer
+        // the response as part of the request so that cancellation is observed while it is read.
+        const HttpCompletionOption CompletionOption = HttpCompletionOption.ResponseContentRead;
+#endif
+
         using var response = await _client.GetAsync(
             $"builds/{Escape(buildId)}/sessions/{Escape(sessionId)}/{Escape(logType)}",
-            HttpCompletionOption.ResponseHeadersRead,
+            CompletionOption,
             cancellationToken).ConfigureAwait(false);
 
         if (response.StatusCode is HttpStatusCode.NotFound)
